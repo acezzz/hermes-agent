@@ -354,7 +354,24 @@ def main():
         _log_exit("startup write failed (broken stdout pipe before first event)")
         sys.exit(0)
 
-    for raw in sys.stdin:
+    # NOTE: iterate stdin via explicit readline() rather than
+    # ``for raw in sys.stdin`` — on Windows the buffered line iterator can
+    # raise ``OSError: [Errno 22] Invalid argument`` on a piped stdin (the
+    # parent TUI feeds commands over a pipe, not a console), which crash-loops
+    # the gateway child. readline() returns '' only on true EOF; the Errno 22
+    # read-ahead glitch is transient, so retry instead of dying.
+    while True:
+        try:
+            raw = sys.stdin.readline()
+        except OSError as exc:
+            if getattr(exc, "errno", None) == 22:
+                # Transient Win32 pipe read-ahead glitch — retry.
+                continue
+            _log_exit(f"stdin read failed: {exc!r}")
+            break
+        if raw == "":
+            _log_exit("stdin EOF (TUI closed the command pipe)")
+            break
         line = raw.strip()
         if not line:
             continue
@@ -373,8 +390,6 @@ def main():
             if not write_json(resp):
                 _log_exit(f"response write failed for method={method!r} (broken stdout pipe)")
                 sys.exit(0)
-
-    _log_exit("stdin EOF (TUI closed the command pipe)")
 
 
 if __name__ == "__main__":
